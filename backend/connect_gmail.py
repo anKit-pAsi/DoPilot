@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Connect one local Inklur account to a Google Gmail account.
 
 This script is for local/development use. It opens Google's OAuth flow on this

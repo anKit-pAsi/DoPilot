@@ -6,3 +6,7 @@ __pycache__/
 *.pyc
 credentials.json
 *.db
+
+# Python virtual environments
+.venv/
+venv/

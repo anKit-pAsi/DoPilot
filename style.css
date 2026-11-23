@@ -26,6 +26,18 @@ body > *:not(.bg-glow-1) {
     z-index: 1;
 }
 
+
+/* Keep the sticky header above all page sections and dropdowns */
+body > header:not(.bg-glow-1) {
+    z-index: 100;
+}
+
+/* Keep runtime toast above all page content */
+body > #inklurToast {
+    position: fixed;
+    z-index: 10000;
+}
+
 a {
     text-decoration: none;
     color: inherit;
@@ -302,7 +314,7 @@ nav a:hover {
 
 .input-container {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: 14px;
     width: 100%;
     max-width: 760px;
@@ -319,8 +331,10 @@ nav a:hover {
 }
 
 .input-container:focus-within {
-    border-color: #6366f1;
-    box-shadow: 0 0 25px rgba(99, 102, 241, 0.25);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow:
+        0 20px 50px rgba(0, 0, 0, 0.55),
+        0 0 30px rgba(99, 102, 241, 0.10);
 }
 
 .input-container textarea {
@@ -336,22 +350,15 @@ nav a:hover {
     line-height: 1.7;
     letter-spacing: 0.4px;
     min-height: 34px;
-    max-height: 250px;
     resize: none;
     overflow-y: hidden;
     padding: 5px 0;
     margin: 0;
 }
 
-.input-container textarea:focus-visible {
-    outline: 2px solid #a5b4fc;
-    outline-offset: 3px;
-    border-radius: 3px;
-}
 
-.input-container textarea.overflow-active {
-    overflow-y: auto;
-}
+
+
 
 .input-container textarea::placeholder {
     color: #a5b4fc;
@@ -883,5 +890,412 @@ footer {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
         transition-duration: 0.01ms !important;
+    }
+}
+
+
+/* Gmail connection inside the profile dropdown */
+.gmail-menu-section {
+    padding: 10px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.gmail-menu-status {
+    color: #94a3b8;
+    font-size: 11px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    margin-bottom: 7px;
+}
+
+.profile-dropdown button.gmail-menu-button {
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 7px;
+    padding: 9px 10px;
+    color: #7dd3fc;
+    text-align: center;
+}
+
+.profile-dropdown button.gmail-menu-button:hover {
+    background: rgba(14, 165, 233, 0.12);
+    color: #bae6fd;
+}
+
+.profile-dropdown button.gmail-menu-button.gmail-disconnect-button {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.3);
+}
+
+.profile-dropdown button.gmail-menu-button:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+
+/* Independent email notifications and active email workspace */
+.email-status {
+    display: none;
+    width: 100%;
+    max-width: 760px;
+    margin-top: 15px;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+#emailNotifications,
+#activeEmailCard {
+    width: 100%;
+}
+
+
+/* Automation mode navigation */
+.automation-nav-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: 8px;
+}
+
+.automation-mode-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 10px 13px;
+    border: 1px solid rgba(165, 180, 252, 0.28);
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.08);
+    color: #cbd5e1;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.automation-mode-button:hover {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: rgba(165, 180, 252, 0.65);
+    color: #ffffff;
+}
+
+.automation-mode-button.active {
+    background: linear-gradient(135deg, #4f46e5, #9333ea);
+    border-color: transparent;
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.25);
+}
+
+.automation-workspace {
+    display: block;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+}
+
+.automation-workspace .input-container {
+    width: 100%;
+    max-width: 760px;
+    box-sizing: border-box;
+}
+
+#emailAutomationWorkspace {
+    width: 100%;
+}
+
+#emailAutomationWorkspace .email-input-container {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+}
+
+#emailUserInput {
+    width: 100%;
+    min-height: 65px;
+    box-sizing: border-box;
+    padding: 12px;
+    resize: vertical;
+    border: 1px solid rgba(165, 180, 252, 0.35);
+    border-radius: 10px;
+    background: #0f172a;
+    color: #f8fafc;
+    font: inherit;
+}
+
+#emailAutomationWorkspace #emailSendButton {
+    align-self: flex-end;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 8px;
+    background: #4f46e5;
+    color: white;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+#emailAutomationWorkspace #emailSendButton:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+#emailExecutionStatus {
+    width: 100%;
+    max-width: 760px;
+    margin: 10px auto 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+
+#emailAutomationWorkspace .email-status {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+}
+
+@media (max-width: 900px) {
+    .automation-nav-group {
+        gap: 5px;
+        margin-left: 2px;
+    }
+
+    .automation-mode-button {
+        padding: 9px 10px;
+        font-size: 11px;
+    }
+}
+
+@media (max-width: 650px) {
+    .automation-nav-group {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        width: 100%;
+        margin: 8px 0 0;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .automation-mode-button {
+        width: 100%;
+        justify-content: flex-start;
+        padding: 12px;
+        font-size: 14px;
+    }
+
+    .automation-workspace {
+        width: 100%;
+    }
+}
+
+
+/* INKLUR_UI_PATCH_V1 */
+
+/* Main task prompt alignment */
+.input-container textarea {
+    align-self: center;
+}
+
+/* Compact inbox notifications */
+.email-notification-panel {
+    padding: 12px 15px;
+    border: 1px solid rgba(59, 130, 246, 0.4);
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.88);
+    text-align: left;
+}
+
+.email-notification-summary {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex-wrap: wrap;
+    color: #bfdbfe;
+    cursor: pointer;
+    list-style: none;
+}
+
+.email-notification-summary::-webkit-details-marker {
+    display: none;
+}
+
+.email-notification-summary::after {
+    content: "?";
+    margin-left: auto;
+    color: #93c5fd;
+    font-size: 20px;
+    transition: transform 0.2s ease;
+}
+
+.email-notification-panel[open] .email-notification-summary::after {
+    transform: rotate(180deg);
+}
+
+.email-notification-title {
+    font-weight: 700;
+}
+
+.email-notification-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 20px;
+    background: #2563eb;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.email-notification-hint {
+    color: #94a3b8;
+    font-size: 12px;
+    font-weight: 400;
+}
+
+.email-notification-list {
+    margin-top: 12px;
+}
+
+.email-notification-item {
+    margin-top: 9px;
+    padding: 13px;
+    border: 1px solid #334155;
+    border-radius: 9px;
+    background: #111c2e;
+}
+
+.email-notification-heading {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: #f8fafc;
+}
+
+.email-notification-heading span {
+    color: #93c5fd;
+    font-size: 12px;
+}
+
+.email-notification-sender,
+.email-notification-address,
+.email-notification-subject,
+.email-notification-message {
+    overflow-wrap: anywhere;
+}
+
+.email-notification-sender {
+    margin: 9px 0 3px;
+    color: #f8fafc;
+}
+
+.email-notification-address {
+    margin: 3px 0;
+    color: #cbd5e1;
+    font-size: 13px;
+}
+
+.email-notification-subject {
+    margin: 6px 0;
+    color: #38bdf8;
+}
+
+.email-notification-message {
+    margin: 7px 0;
+    color: #cbd5e1;
+    font-size: 13px;
+}
+
+.email-notification-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 9px;
+    flex-wrap: wrap;
+    margin-top: 11px;
+}
+
+.email-notification-actions button,
+.email-manual-recipient-button {
+    border: 0;
+    border-radius: 7px;
+    padding: 9px 15px;
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.email-notification-cancel {
+    background: #475569;
+}
+
+.email-notification-view,
+.email-manual-recipient-button {
+    background: #2563eb;
+}
+
+/* Manual recipient input */
+.email-manual-recipient {
+    display: grid;
+    gap: 9px;
+    margin-top: 14px;
+    padding-top: 13px;
+    border-top: 1px solid #475569;
+}
+
+.email-manual-recipient label {
+    color: #f8fafc;
+    font-size: 14px;
+}
+
+.email-manual-recipient-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px 12px;
+    border: 1px solid rgba(165, 180, 252, 0.4);
+    border-radius: 8px;
+    outline: none;
+    background: #0f172a;
+    color: #f8fafc;
+    font: inherit;
+}
+
+.email-manual-recipient-input:focus {
+    border-color: #818cf8;
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16);
+}
+
+.email-manual-recipient-button {
+    justify-self: end;
+}
+
+@media (max-width: 650px) {
+    .input-container {
+        align-items: stretch;
+    }
+
+    .email-notification-summary {
+        gap: 7px;
+    }
+
+    .email-notification-hint {
+        flex-basis: 100%;
+    }
+
+    .email-notification-actions button {
+        flex: 1;
+    }
+
+    .email-manual-recipient-button {
+        width: 100%;
     }
 }

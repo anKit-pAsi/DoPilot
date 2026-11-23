@@ -40,6 +40,33 @@
             <a href="#use-cases">Use Cases</a>
             <a href="#vision">Vision</a>
             <a href="#pricing">Pricing</a>
+
+            <div class="automation-nav-group"
+                 role="tablist"
+                 aria-label="Automation modes">
+                <button
+                    type="button"
+                    id="browserAutomationTab"
+                    class="automation-mode-button active"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="browserAutomationWorkspace"
+                    onclick="setAutomationMode('browser'); toggleMobileNav(false)">
+                    Browser Automation
+                </button>
+
+                <button
+                    type="button"
+                    id="emailAutomationTab"
+                    class="automation-mode-button"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="emailAutomationWorkspace"
+                    onclick="setAutomationMode('email'); toggleMobileNav(false)">
+                    Email Automation
+                </button>
+            </div>
+
         </nav>
 
         <div class="header-actions" style="display:flex; gap:10px; align-items:center;">
@@ -78,31 +105,68 @@
                 plan the steps, and execute digital tasks for you.
             </p>
 
-            <!-- PROMPT INPUT -->
-            <div class="input-container">
-                <textarea
-                    id="userInput"
-                    rows="1"
-                    aria-label="Tell Inklur what you want to do"
-                    placeholder="Tell Inklur what you want to do..."
-                    onkeydown="handleEnter(event)"
-                ></textarea>
+            <div id="browserAutomationWorkspace"
+                 class="automation-workspace">
+                <!-- PROMPT INPUT -->
+                <div class="input-container">
+                    <textarea
+                        id="userInput"
+                        rows="1"
+                        aria-label="Tell Inklur what you want to do"
+                        placeholder="Tell Inklur what you want to do..."
+                        onkeydown="handleEnter(event)"
+                    ></textarea>
 
-                <button type="button" class="send-btn" onclick="sendPrompt()">
-                    Execute 🚀
-                </button>
+                    <button type="button" class="send-btn" onclick="sendPrompt()">
+                        Execute ?
+                    </button>
+                </div>
+
+                <div
+                    class="demo-status"
+                    id="demoStatus"
+                    role="region"
+                    aria-label="Browser automation updates"
+                    aria-live="polite"
+                    aria-atomic="false">
+                </div>
             </div>
 
-            <!-- DEMO STATUS AND EMAIL APPROVAL UPDATES -->
-            <div
-                class="demo-status"
-                id="demoStatus"
-                role="region"
-                aria-label="Demo and email updates"
-                aria-live="polite"
-                aria-atomic="false">
+            <div id="emailAutomationWorkspace"
+                 class="automation-workspace"
+                 style="display:none;">
+
+                <div class="email-input-container">
+                    <textarea
+                        id="emailUserInput"
+                        rows="2"
+                        aria-label="Describe the Gmail task"
+                        placeholder="Tell Inklur what to do in Gmail..."
+                        onkeydown="handleEmailEnter(event)"
+                    ></textarea>
+
+                    <button
+                        type="button"
+                        id="emailSendButton"
+                        onclick="sendEmailPrompt()">
+                        Run Email Task
+                    </button>
+                </div>
+
+                <div
+                    class="email-execution-status"
+                    id="emailExecutionStatus"
+                    role="region"
+                    aria-live="polite">
+                </div>
+
+                <div class="email-status" id="emailStatus">
+                    <div id="emailNotifications"></div>
+                    <div id="activeEmailCard"></div>
+                </div>
             </div>
-        </section>
+
+</section>
 
         <!-- HOW IT WORKS -->
         <section class="section-container" id="how-it-works">

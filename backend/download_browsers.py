@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Download and verify the Chromium binary used by Inklur's Playwright backend.
 
 This is a setup utility only. It does not start/call the local Inklur server and
