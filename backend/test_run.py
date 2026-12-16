@@ -168,6 +168,15 @@ class InklurApiTests(unittest.TestCase):
         }
         self.assertEqual(classify_submission_evidence(evidence), "Unverified")
 
+    def test_submission_evidence_classifies_page_confirmation_separately(self):
+        evidence = {
+            "success_text_visible": True,
+            "submitted_values_visible": True,
+            "evidence_source": "page_success_text",
+        }
+        self.assertEqual(classify_submission_evidence(evidence), "PageConfirmed")
+        self.assertNotEqual(classify_submission_evidence(evidence), "Verified")
+
     def test_submission_evidence_rejects_untrusted_readback_source(self):
         evidence = {
             "readback_verified": True,
@@ -255,28 +264,46 @@ class InklurApiTests(unittest.TestCase):
         self.assertEqual(result[0]["candidate_id"], "E1")
         self.assertEqual(result[0]["selector"], response[0]["selector"])
         self.assertEqual(result[0]["label"], "Search Wikipedia")
-        self.assertEqual(page.config, {"limit": 40, "token": "testtoken"})
+        self.assertEqual(page.config, {"limit": 40, "token": "testtoken", "task": ""})
 
     def test_dom_discovery_passes_explicit_search_mode(self):
         _, page = self._discover_with_fake_page([], mode="search")
         self.assertEqual(
             page.config,
-            {"limit": 40, "token": "testtoken", "mode": "search"},
+            {"limit": 40, "token": "testtoken", "task": "", "mode": "search"},
         )
 
-    def test_dom_discovery_read_only_mode_skips_page_evaluation(self):
+    def test_dom_discovery_read_only_mode_still_discovers_elements(self):
         class FakePage:
-            async def evaluate(self, script, config):
-                raise AssertionError("read_only mode must not inspect controls")
+            def __init__(self):
+                self.config = None
 
-        result = asyncio.run(discover_page_elements(FakePage(), mode="read_only"))
+            async def evaluate(self, script, config):
+                self.config = config
+                return []
+
+        page = FakePage()
+        with mock.patch("automation_engine.secrets.token_hex", return_value="testtoken"):
+            result = asyncio.run(
+                discover_page_elements(page, mode="read_only")
+            )
+
         self.assertEqual(result, [])
+        self.assertEqual(
+            page.config,
+            {
+                "limit": 40,
+                "token": "testtoken",
+                "task": "",
+                "mode": "all",
+            },
+        )
 
     def test_dom_discovery_invalid_mode_falls_back_to_all(self):
         _, page = self._discover_with_fake_page([], mode=["invalid"])
         self.assertEqual(
             page.config,
-            {"limit": 40, "token": "testtoken", "mode": "all"},
+            {"limit": 40, "token": "testtoken", "task": "", "mode": "all"},
         )
 
     def test_dom_discovery_rejects_invalid_and_duplicate_candidate_metadata(self):
@@ -706,7 +733,7 @@ class InklurApiTests(unittest.TestCase):
             self.assertEqual(result["page_title"], "Example")
             self.assertEqual(result["discovered_elements"], elements)
             discovery.assert_awaited_once_with(
-                page, max_elements=40, mode="search"
+                page, max_elements=40, mode="search", task_prompt=""
             )
             self.assertIs(session.page, page)
 
@@ -1021,6 +1048,27 @@ class InklurApiTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["value"], "Python")
         self.assertNotIn("candidate_id", result["actions"][0])
         self.assertNotIn("selector", result["actions"][0])
+
+    def test_consequential_click_detection_handles_missing_metadata(self):
+        from automation_engine import _is_consequential_dom_click
+
+        self.assertFalse(
+            _is_consequential_dom_click({
+                "label": None,
+                "text": None,
+                "name": None,
+                "html_id": None,
+            })
+        )
+
+        self.assertTrue(
+            _is_consequential_dom_click({
+                "label": None,
+                "text": None,
+                "name": "place_order",
+                "html_id": None,
+            })
+        )
 
     def test_dom_stage_plan_auto_requires_approval_for_consequential_clicks(self):
         from automation_engine import validate_dom_stage_plan
@@ -2355,6 +2403,19 @@ class InklurApiTests(unittest.TestCase):
 
             return asyncio.run(execute_operation())
 
+        discovered_element = {
+            "candidate_id": "E1",
+            "selector": '[data-inklur-candidate="testtoken-E1"]',
+            "role": "textbox",
+            "tag": "input",
+            "type": "text",
+            "label": "Search",
+            "placeholder": "Search",
+            "name": "q",
+            "html_id": "search",
+            "text": "",
+        }
+
         incomplete_plan = {
             "mode": "read_only",
             "actions": [],
@@ -2382,7 +2443,7 @@ class InklurApiTests(unittest.TestCase):
             new=mock.AsyncMock(return_value={
                 "target_url": "https://example.com/",
                 "page_title": "Example Domain",
-                "discovered_elements": [],
+                "discovered_elements": [discovered_element],
             }),
         ) as navigate, mock.patch.object(
             inklur,
@@ -2391,7 +2452,7 @@ class InklurApiTests(unittest.TestCase):
         ) as planner, mock.patch.object(
             inklur,
             "discover_page_elements",
-            new=mock.AsyncMock(return_value=[]),
+            new=mock.AsyncMock(return_value=[discovered_element]),
         ) as rediscover, mock.patch.object(
             inklur,
             "execute_dom_stage_actions",
@@ -2466,6 +2527,27 @@ class InklurApiTests(unittest.TestCase):
         fake_session = mock.Mock(page=FakePage())
         session_ids_seen = []
 
+        def make_candidate(number):
+            return {
+                "candidate_id": f"E{number}",
+                "selector": (
+                    f'[data-inklur-candidate="testtoken-E{number}"]'
+                ),
+                "role": "textbox",
+                "tag": "input",
+                "type": "text",
+                "label": f"Search field {number}",
+                "placeholder": f"Search {number}",
+                "name": f"q{number}",
+                "html_id": f"search-{number}",
+                "text": "",
+            }
+
+        stage_candidates = [
+            [make_candidate(number)]
+            for number in range(1, 10)
+        ]
+
         def run_fake_session(session_id, owner_id, operation, timeout=30):
             session_ids_seen.append(session_id)
 
@@ -2504,7 +2586,7 @@ class InklurApiTests(unittest.TestCase):
             new=mock.AsyncMock(return_value={
                 "target_url": "https://example.com/",
                 "page_title": "Example Domain",
-                "discovered_elements": [],
+                "discovered_elements": stage_candidates[0],
             }),
         ) as navigate, mock.patch.object(
             inklur,
@@ -2513,7 +2595,7 @@ class InklurApiTests(unittest.TestCase):
         ) as planner, mock.patch.object(
             inklur,
             "discover_page_elements",
-            new=mock.AsyncMock(return_value=[]),
+            new=mock.AsyncMock(side_effect=stage_candidates[1:]),
         ) as rediscover, mock.patch.object(
             inklur,
             "execute_dom_stage_actions",
@@ -2630,12 +2712,44 @@ class InklurApiTests(unittest.TestCase):
             signature_builder("https://example.com/other", actions, first_dom),
         )
 
-        for excluded_action in ("click", "scroll", "read_page"):
+        for excluded_action in ("scroll", "read_page"):
             self.assertIsNone(signature_builder(
                 "https://example.com/",
                 [{"type": excluded_action, "target": actions[0]["target"]}],
                 first_dom,
             ))
+
+        click_actions = [{
+            "type": "click",
+            "target": {
+                "role": "button",
+                "tag": "button",
+                "text": "Continue",
+                "html_id": "continue",
+            },
+        }]
+
+        first_click = signature_builder(
+            "https://example.com/",
+            click_actions,
+            first_dom,
+        )
+        repeated_click = signature_builder(
+            "https://example.com/",
+            click_actions,
+            rediscovered_dom,
+        )
+
+        self.assertIsNotNone(first_click)
+        self.assertEqual(first_click, repeated_click)
+        self.assertNotEqual(
+            first_click,
+            signature_builder(
+                "https://example.com/next",
+                click_actions,
+                rediscovered_dom,
+            ),
+        )
 
     def test_check_email_requires_login(self):
         response = self.client.post("/api/check-email-notifications", json={})
@@ -2749,6 +2863,84 @@ class InklurApiTests(unittest.TestCase):
         self.assertEqual(second.status_code, 409)
         self.assertEqual(sender.call_count, 1)
 
+
+    def test_execute_saves_workflow_plan_privately(self):
+        self.signup_and_login()
+
+        prompt = (
+            "Open https://example.com and read the page title."
+        )
+
+        expected_plan = [
+            {
+                "goal": "Open the requested website",
+                "action": "navigate",
+                "expected_page": "Example website",
+                "target_description": "User-requested URL",
+                "success_condition": "Website is loaded",
+                "user_input_type": "none",
+                "requires_user_input": False,
+            }
+        ]
+
+        fake_ai_response = {
+            "action_required": True,
+            "action_title": "Review browser task",
+            "parameters": [],
+            "actions": [],
+            "workflow_plan": expected_plan,
+        }
+
+        with mock.patch.object(
+            inklur,
+            "call_llm_json",
+            return_value=(fake_ai_response, None),
+        ) as ai_call:
+            response = self.client.post(
+                "/api/execute",
+                json={"prompt": prompt, "automation_mode": "browser"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["success"])
+        self.assertTrue(response.get_json()["action_required"])
+        ai_call.assert_called_once()
+
+        response_data = response.get_json()
+        self.assertNotIn("workflow_plan", response_data)
+        self.assertNotIn(
+            "workflow_plan",
+            response_data["parsed_action"],
+        )
+
+        approval_id = response_data["approval_id"]
+        self.assertTrue(approval_id)
+
+        with inklur.connect_db() as connection:
+            row = connection.execute(
+                """
+                SELECT action_json, status
+                FROM pending_approvals
+                WHERE approval_id = ?
+                """,
+                (approval_id,),
+            ).fetchone()
+
+        self.assertIsNotNone(row)
+        self.assertEqual(row["status"], "pending")
+
+        saved_action = json.loads(row["action_json"])
+        self.assertNotIn("workflow_plan", saved_action)
+
+        execution_context = saved_action.get("_execution_context", {})
+        self.assertEqual(
+            execution_context.get("workflow_plan"),
+            expected_plan,
+        )
+        self.assertEqual(
+            execution_context.get("task_prompt"),
+            prompt,
+        )
 
     def test_unknown_endpoint_returns_json(self):
         response = self.client.get("/api/does-not-exist")

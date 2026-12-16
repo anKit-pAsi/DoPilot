@@ -13,6 +13,8 @@ let currentUser = getPublicUser(
 );
 let currentPendingAction = null;
 let currentApprovalId = null;
+let currentTaskId = null;
+let taskProgressTimer = null;
 let currentContacts = [];
 let selectedContactEmail = null;
 let pendingIncomingEmail = null;
@@ -61,6 +63,41 @@ function safeSave(key, value) {
         }
     } catch {
         console.warn("Browser storage is unavailable.");
+    }
+}
+
+function taskStorageKey() {
+    return currentUser && currentUser.id !== null
+        ? "inklur_active_task_" + String(currentUser.id)
+        : null;
+}
+
+function persistCurrentTaskId() {
+    const key = taskStorageKey();
+    if (!key) return;
+
+    try {
+        if (typeof currentTaskId === "string" && currentTaskId.length <= 100) {
+            localStorage.setItem(key, currentTaskId);
+        } else {
+            localStorage.removeItem(key);
+        }
+    } catch {
+        console.warn("Task recovery storage is unavailable.");
+    }
+}
+
+function restoreStoredTaskId() {
+    const key = taskStorageKey();
+    if (!key) return;
+
+    try {
+        const value = localStorage.getItem(key);
+        currentTaskId = (
+            typeof value === "string" && value.length > 0 && value.length <= 100
+        ) ? value : null;
+    } catch {
+        currentTaskId = null;
     }
 }
 
@@ -182,6 +219,99 @@ function getJSON(path, timeoutMs = 15_000) {
     return apiRequest(path, { method: "GET", timeoutMs });
 }
 
+/* ==========================================
+   TASK PROGRESS POLLING
+========================================== */
+
+function stopTaskProgressPolling() {
+    if (taskProgressTimer !== null) {
+        window.clearInterval(taskProgressTimer);
+        taskProgressTimer = null;
+    }
+}
+
+function startTaskProgressPolling() {
+    if (!currentTaskId) return;
+
+    stopTaskProgressPolling();
+
+    const updateProgress = async () => {
+        const taskId = currentTaskId;
+
+        if (!taskId) {
+            stopTaskProgressPolling();
+            return;
+        }
+
+        try {
+            const result = await getJSON(
+                "/api/task-progress/" + encodeURIComponent(taskId)
+            );
+
+            if (!result || result.success !== true) return;
+            if (currentTaskId !== taskId) return;
+
+            const progress = document.getElementById("taskProgressMessage");
+            const events = Array.isArray(result.events) ? result.events : [];
+            const latest = events.length ? events[0] : null;
+
+            if (progress && latest && typeof latest.message === "string") {
+                progress.textContent = latest.message;
+            }
+
+            if ([
+                "completed",
+                "failed",
+                "cancelled",
+                "expired"
+            ].includes(result.status)) {
+                if (currentTaskId === taskId) {
+                    currentTaskId = null;
+                    persistCurrentTaskId();
+                }
+                stopTaskProgressPolling();
+                return;
+            }
+
+            if ([
+                "waiting_approval",
+                "verification_required",
+                "interrupted"
+            ].includes(result.status)) {
+                stopTaskProgressPolling();
+            }
+        } catch (error) {
+            // Progress polling must never interrupt task execution.
+        }
+    };
+
+    updateProgress();
+    taskProgressTimer = window.setInterval(updateProgress, 1500);
+}
+
+
+
+async function restoreTaskRecovery() {
+    try {
+        const result = await getJSON("/api/task-recovery");
+        const tasks = Array.isArray(result.tasks) ? result.tasks : [];
+
+        if (result.success && tasks.length > 0) {
+            currentTaskId = tasks[0].task_id || currentTaskId;
+            persistCurrentTaskId();
+
+            showToast(
+                "A browser task was interrupted by a server restart. "
+                + "Its old approval will not be reused. Review the page "
+                + "before trying the task again.",
+                7500
+            );
+        }
+    } catch (error) {
+        console.warn("Task recovery check could not be completed.");
+    }
+}
+
 function newIdempotencyKey() {
     return window.crypto?.randomUUID
         ? window.crypto.randomUUID()
@@ -245,6 +375,9 @@ async function restoreSession() {
             savePublicUser(result.user);
             setWorkspaceAccess(true);
             updateNavUI();
+            restoreStoredTaskId();
+            await restoreTaskRecovery();
+            if (currentTaskId) startTaskProgressPolling();
             startEmailPolling();
             return;
         }
@@ -1133,7 +1266,7 @@ async function sendPrompt() {
                 automation_mode: "browser",
                 history: chatHistory.slice(-20)
             },
-            60_000
+            240_000
         );
 
         if (!result.success) {
@@ -1309,6 +1442,10 @@ function displayAIResponse(data, status) {
 
     if (data.action_required && data.parsed_action) {
         currentPendingAction = data.parsed_action;
+        currentTaskId = data.task_id || null;
+        persistCurrentTaskId();
+        stopTaskProgressPolling();
+
         currentApprovalId =
             data.approval_id ||
             data.parsed_action.approval_id ||
@@ -1319,7 +1456,13 @@ function displayAIResponse(data, status) {
             ? action.parameters
             : [];
 
-        const parametersHTML = parameters.map((param) => `
+        const displayParameters = parameters.filter((param) =>
+            !/^(url|website|site)$/i.test(
+                String(param.label || "").trim()
+            )
+        );
+
+        const parametersHTML = displayParameters.map((param) => `
             <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:4px;font-size:.85rem;">
                 <span style="color:#94a3b8;">${escapeHTML(param.label)}:</span>
                 <span style="color:#f1f5f9;text-align:right;overflow-wrap:anywhere;">
@@ -1327,6 +1470,41 @@ function displayAIResponse(data, status) {
                 </span>
             </div>
         `).join("");
+
+        const selectedWebsiteMessage =
+            typeof action.message === "string" ? action.message : "";
+
+        const selectedWebsiteTitleMatch = selectedWebsiteMessage.match(
+            /^Selected website:\s*(.*?)\.\s*Review the website and browser actions before execution\.?$/i
+        );
+
+        const selectedWebsiteTitle = selectedWebsiteTitleMatch
+            ? selectedWebsiteTitleMatch[1]
+            : selectedWebsiteMessage;
+
+        const selectedWebsiteParams = parameters.filter((param) =>
+            /url|website|site/i.test(String(param.label || ""))
+        );
+
+        const selectedWebsiteHTML =
+            selectedWebsiteTitle || selectedWebsiteParams.length
+                ? `
+                    <div style="background:#172554;border:1px solid #3b82f6;padding:10px;border-radius:6px;margin-bottom:12px;">
+                        <div style="color:#93c5fd;font-size:.8rem;font-weight:700;margin-bottom:6px;">
+                            Selected website
+                        </div>
+                        ${selectedWebsiteTitle
+                            ? `<div style="color:#f8fafc;font-weight:600;margin-bottom:6px;">${escapeHTML(selectedWebsiteTitle)}</div>`
+                            : ""}
+                        ${selectedWebsiteParams.map((param) => `
+                            <div style="font-size:.85rem;color:#bfdbfe;overflow-wrap:anywhere;">
+                                ${escapeHTML(String(param.label || "Website URL"))}:
+                                ${escapeHTML(String(param.value ?? ""))}
+                            </div>
+                        `).join("")}
+                    </div>
+                `
+                : "";
 
         html += `
             <div class="action-card" id="activeActionCard"
@@ -1342,8 +1520,14 @@ function displayAIResponse(data, status) {
                 <h3 style="margin:0 0 10px;color:#f8fafc;font-size:.95rem;">
                     ${escapeHTML(action.action_title || "Task Execution Plan")}
                 </h3>
+                ${selectedWebsiteHTML}
                 <div style="background:#1e293b;padding:10px;border-radius:6px;margin-bottom:12px;">
                     ${parametersHTML}
+                </div>
+                <div id="taskProgressMessage"
+                     role="status" aria-live="polite"
+                     style="font-size:.82rem;color:#93c5fd;margin:8px 0;">
+                    Waiting for your approval.
                 </div>
                 <div id="cardActionsGroup" style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap;">
                     <button type="button" onclick="cancelAction()"
@@ -1665,6 +1849,7 @@ async function approveAction() {
     }
 
     try {
+        startTaskProgressPolling();
         const result = await postJSON(
             "/api/execute-task",
             { approval_id: currentApprovalId },
@@ -1676,6 +1861,44 @@ async function approveAction() {
         }
 
         const data = result.data || result;
+
+        // A page confirmation is useful evidence, but is not server-side verification.
+        if (result.verification_status === "PageConfirmed") {
+            if (badge) {
+                badge.textContent = "Website confirmation";
+                badge.style.color = "#fbbf24";
+            }
+
+            const screenshot = safeScreenshotDataURL(
+                data.screenshot || result.screenshot || ""
+            );
+            const answer = String(data.answer || data.page_text || "").trim();
+            const pageInfo =
+                `Page: ${String(data.page_title || "Unknown")}\\n` +
+                `URL: ${String(data.target_url || "Unknown")}`;
+
+            if (actions) {
+                actions.innerHTML = `
+                    <div style="width:100%;margin-top:10px;">
+                        <div style="color:#34d399;font-weight:600;margin-bottom:8px;">
+                            Website confirmation detected
+                        </div>
+                        <p>${escapeHTML(String(result.message || data.message || "The website displayed a submission confirmation."))}</p>
+                        <p style="color:#fbbf24;">
+                            Independent server-side verification was not available.
+                            Check the destination account or records if confirmation is critical.
+                        </p>
+                        <div style="padding:10px;margin-bottom:10px;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;">${escapeHTML(pageInfo)}</div>
+                        ${answer ? `<div style="padding:12px;margin-bottom:10px;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;color:inherit;">${escapeHTML(answer)}</div>` : ""}
+                        ${screenshot ? renderBrowserScreenshot(screenshot, "Page showing submission confirmation", "Submission confirmation", data.page_title || "", data.target_url || "") : ""}
+                    </div>
+                `;
+            }
+
+            currentPendingAction = null;
+            currentApprovalId = null;
+            return;
+        }
 
         // Stage 2: show the final consequential DOM action for explicit approval.
         if (result.requires_dom_approval && result.dom_approval_id) {
@@ -1692,6 +1915,8 @@ async function approveAction() {
             }
 
             currentApprovalId = result.dom_approval_id;
+            currentTaskId = result.task_id || currentTaskId;
+            persistCurrentTaskId();
             currentPendingAction = {
                 stage: "dom_commit",
                 tool_name: "web_automation"
@@ -1718,9 +1943,7 @@ async function approveAction() {
                             Nothing has been committed yet. Approving will execute the action shown on this page.
                         </p>
                         <div style="padding:10px;margin-bottom:10px;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;color:inherit;">${escapeHTML(pageInfo)}</div>
-                        <div style="border:1px solid #334155;border-radius:8px;overflow:hidden;margin:10px 0;">
-                            <img src="${screenshot}" alt="Page awaiting final action approval" style="width:100%;height:auto;display:block;">
-                        </div>
+                        ${screenshot ? renderBrowserScreenshot(screenshot, "Page awaiting final action approval", "Approval preview") : ""}
                         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
                             <button type="button" onclick="approveAction()" style="padding:10px 14px;border:0;border-radius:7px;background:#16a34a;color:white;cursor:pointer;">Approve final action</button>
                             <button type="button" onclick="cancelAction()" style="padding:10px 14px;border:1px solid #64748b;border-radius:7px;background:transparent;color:inherit;cursor:pointer;">Cancel</button>
@@ -1789,7 +2012,7 @@ async function approveAction() {
                         </div>
                         <p>These fields have been filled and verified. Nothing has been submitted yet.</p>
                         ${previewHtml}
-                        ${screenshot ? `<div style="border:1px solid #334155;border-radius:8px;overflow:hidden;margin:10px 0;"><img src="${screenshot}" alt="Verified form preview" style="width:100%;height:auto;display:block;"></div>` : ""}
+                        ${screenshot ? renderBrowserScreenshot(screenshot, "Verified form preview", "Form preview") : ""}
                         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
                             <button type="button" onclick="approveAction()" style="padding:10px 14px;border:0;border-radius:7px;background:#16a34a;color:white;cursor:pointer;">Approve &amp; Submit</button>
                             <button type="button" onclick="cancelAction()" style="padding:10px 14px;border:1px solid #64748b;border-radius:7px;background:transparent;color:inherit;cursor:pointer;">Cancel</button>
@@ -1818,7 +2041,13 @@ async function approveAction() {
                     </div>
                     <div style="padding:10px;margin-bottom:10px;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;color:inherit;">${escapeHTML(pageInfo)}</div>
                     ${answer ? `<div style="padding:12px;margin-bottom:10px;border:1px solid #334155;border-radius:8px;white-space:pre-wrap;color:inherit;">${escapeHTML(answer)}</div>` : ""}
-                    ${screenshot ? `<div style="border:2px solid #334155;border-radius:8px;overflow:hidden;"><img src="${screenshot}" alt="Screenshot of the approved browser task" style="width:100%;height:auto;display:block;"></div>` : ""}
+                    ${screenshot ? renderBrowserScreenshot(
+                        screenshot,
+                        "Screenshot of the approved browser task",
+                        "Browser result",
+                        data.page_title || "",
+                        data.target_url || ""
+                    ) : ""}
                 </div>
             `;
         } else if (actions) {
@@ -1829,6 +2058,8 @@ async function approveAction() {
         currentPendingAction = null;
         currentApprovalId = null;
     } catch (error) {
+        stopTaskProgressPolling();
+
         const unverifiedBrowserSubmit =
             currentPendingAction?.tool_name === "web_automation" &&
             error.status === 502 &&
@@ -1866,9 +2097,15 @@ async function approveAction() {
 function safeScreenshotDataURL(value) {
     if (typeof value !== "string" || value.length > 8_000_000) return "";
 
-    return /^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=_-]+$/.test(value)
-        ? value
-        : "";
+    if (/^data:image\/(?:jpeg|png);base64,[A-Za-z0-9+/=_-]+$/.test(value)) {
+        return value;
+    }
+
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(value) && value.length % 4 === 0) {
+        return "data:image/jpeg;base64," + value;
+    }
+
+    return "";
 }
 
 async function cancelAction() {
@@ -1905,6 +2142,9 @@ async function cancelAction() {
 
     currentPendingAction = null;
     currentApprovalId = null;
+    currentTaskId = null;
+    persistCurrentTaskId();
+    stopTaskProgressPolling();
 }
 
 /* ==========================================
@@ -2420,4 +2660,124 @@ function togglePasswordVisibility(inputId, btn) {
         input.type = "password";
         if (btn) btn.innerHTML = '<span aria-hidden="true">👁️</span>';
     }
+}
+
+
+/* ==========================================
+   BROWSER SCREENSHOT PREVIEW
+========================================== */
+
+function renderBrowserScreenshot(dataURL, altText, label, siteTitle = "", siteURL = "") {
+    if (typeof dataURL !== "string" || !dataURL.startsWith("data:image/")) {
+        return "";
+    }
+
+    let hostname = "Browser";
+    let address = "";
+    let secure = false;
+
+    try {
+        const parsedURL = new URL(String(siteURL));
+        if (parsedURL.protocol === "https:" || parsedURL.protocol === "http:") {
+            hostname = parsedURL.hostname.replace(/^www\./i, "");
+            address = parsedURL.host + parsedURL.pathname + parsedURL.search;
+            secure = parsedURL.protocol === "https:";
+        }
+    } catch (_) {
+        // Keep the safe generic browser label when the URL is invalid.
+    }
+
+    const pageName = String(siteTitle || hostname).slice(0, 180);
+
+    return `
+        <section class="browser-preview">
+            <div class="browser-preview__chrome">
+                <div class="browser-preview__topbar">
+                    <div class="browser-preview__dots" aria-hidden="true">
+                        <span></span><span></span><span></span>
+                    </div>
+                    <div class="browser-preview__tab" title="${escapeHTML(pageName)}">
+                        <span class="browser-preview__tab-icon">&#9673;</span>
+                        <span>${escapeHTML(pageName)}</span>
+                    </div>
+                </div>
+                <div class="browser-preview__toolbar">
+                    <span class="browser-preview__nav-icon" aria-hidden="true">&#8249;</span>
+                    <span class="browser-preview__nav-icon" aria-hidden="true">&#8250;</span>
+                    <span class="browser-preview__nav-icon" aria-hidden="true">&#8635;</span>
+                    <div class="browser-preview__address" title="${escapeHTML(address)}">
+                        <span class="browser-preview__security">${secure ? "&#128274;" : "&#9432;"}</span>
+                        <span>${escapeHTML(address || hostname)}</span>
+                    </div>
+                </div>
+            </div>
+            <div class="browser-preview__content">
+                <div class="browser-preview__site-label">
+                    <span>${escapeHTML(hostname)}</span>
+                    <span>${escapeHTML(label || "Browser result")}</span>
+                </div>
+                <button
+                    type="button"
+                    class="browser-preview__open"
+                    onclick="openScreenshotViewer(this)"
+                    aria-label="Expand screenshot: ${escapeHTML(altText)}">
+                    <img src="${dataURL}" alt="${escapeHTML(altText)}" loading="lazy">
+                    <span class="browser-preview__hint">Click to expand</span>
+                </button>
+            </div>
+        </section>
+    `;
+}
+
+function openScreenshotViewer(trigger) {
+    const previewImage = trigger?.querySelector("img");
+    const imageSource = previewImage?.src || "";
+
+    if (!/^data:image\/(?:jpeg|png);base64,/.test(imageSource)) {
+        return;
+    }
+
+    const existing = document.getElementById("browserScreenshotViewer");
+    if (existing) existing.remove();
+
+    // Native modal dialog opens in the browser's top layer.
+    const viewer = document.createElement("dialog");
+    viewer.id = "browserScreenshotViewer";
+    viewer.className = "browser-screenshot-viewer";
+    viewer.setAttribute("aria-label", "Expanded browser screenshot");
+
+    const closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "browser-screenshot-viewer__close";
+    closeButton.textContent = "Close";
+    closeButton.setAttribute("aria-label", "Close expanded screenshot");
+
+    const image = document.createElement("img");
+    image.src = imageSource;
+    image.alt = previewImage.alt || "Expanded browser screenshot";
+
+    viewer.append(closeButton, image);
+    document.body.appendChild(viewer);
+
+    function closeViewer() {
+        if (viewer.open) viewer.close();
+        viewer.remove();
+        trigger?.focus();
+    }
+
+    closeButton.addEventListener("click", closeViewer);
+
+    // Clicking the dark area outside the image closes the viewer.
+    viewer.addEventListener("click", event => {
+        if (event.target === viewer) closeViewer();
+    });
+
+    viewer.addEventListener("close", () => {
+        viewer.remove();
+        trigger?.focus();
+    }, { once: true });
+
+    // Native dialog handles Escape automatically.
+    viewer.showModal();
+    closeButton.focus();
 }

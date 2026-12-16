@@ -3,13 +3,17 @@
 
 from pathlib import Path
 from urllib.parse import urlsplit
+import logging
 import os
 import re
+import time
 
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / "Api.env", override=False)
+
+logger = logging.getLogger("inklur")
 
 
 class DiscoveryError(RuntimeError):
@@ -50,7 +54,21 @@ def discover_websites(query, max_results=8, include_domains=None):
         if domains:
             options["include_domains"] = domains
 
-        response = client.search(**options)
+        search_started_at = time.perf_counter()
+        try:
+            response = client.search(**options)
+        except Exception:
+            logger.warning(
+                "Tavily search failed after %.2f seconds.",
+                time.perf_counter() - search_started_at,
+            )
+            raise
+
+        logger.info(
+            "Tavily search latency: %.2f seconds (%s results).",
+            time.perf_counter() - search_started_at,
+            len(response.get("results", [])),
+        )
     except Exception:
         raise DiscoveryError(
             "Website discovery is temporarily unavailable."
